@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>주간리포트</title>
+<style>
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #f3f6fb; color: #0f172a; font-family: -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; text-align: center; }
+  p { margin: 10px 0 0; font-size: 14px; color: #475569; }
+  .spin { width: 28px; height: 28px; margin: 0 auto 16px; border: 3px solid #dbe3ee; border-top-color: #1d4ed8; border-radius: 50%; animation: r 1s linear infinite; }
+  @keyframes r { to { transform: rotate(360deg); } }
+  button { margin-top: 16px; padding: 10px 18px; border: 0; border-radius: 8px; background: #14213d; color: #fff; font-size: 14px; cursor: pointer; }
+</style>
+</head>
+<body>
+<main id="box"><div class="spin"></div><strong>리포트를 불러오는 중입니다</strong><p>처음에는 20초 정도 걸릴 수 있습니다</p></main>
+<script>
+(function () {
+  // 광고주 링크: 이 페이지 주소#이름-접속키
+  // 어떤 브랜드가 있는지 드러나지 않도록 r/ 에는 접속키로만 풀 수 있는 값만 둔다. 이름과 접속키는 저장소에 올리지 않는다.
+  var API = '', token = (location.hash.slice(1).toLowerCase().match(/^[a-z0-9]+(-[a-z0-9]+)+/) || [''])[0];
+  function sha(text) {
+    return crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)).then(function (b) { return Array.from(new Uint8Array(b)); });
+  }
+  function hex(a) { return a.map(function (x) { return ('0' + x.toString(16)).slice(-2); }).join(''); }
+  function openLink() {
+    var bad = '링크가 올바르지 않습니다. 전달받은 링크 전체를 복사해서 다시 열어 주세요.';
+    if (!token) return Promise.reject(new Error(bad));
+    return sha('id:' + token).then(function (h) {
+      return fetch('r/' + hex(h).slice(0, 32) + '.txt', { cache: 'no-store' });
+    }).then(function (r) {
+      if (r.status === 404) throw new Error(bad);
+      if (!r.ok) throw new Error('서버 응답 오류 (' + r.status + ')');
+      return r.text();
+    }).then(function (t) {
+      var v = t.trim().split('.'), data = (v[1] || '').match(/../g) || [], parts = [];
+      for (var i = 0; i * 32 < data.length; i++) parts.push(sha(i + ':' + v[0] + ':' + token));
+      return Promise.all(parts).then(function (p) {
+        var pad = [].concat.apply([], p);
+        var id = data.map(function (x, n) { return String.fromCharCode(parseInt(x, 16) ^ pad[n]); }).join('');
+        if (!/^[\w-]{20,}$/.test(id)) throw new Error(bad);
+        API = 'https://script.google.com/macros/s/' + id + '/exec';
+      });
+    });
+  }
+
+  // credentials: 'omit' - 구글 로그인 정보를 보내지 않아야 계정이 여러 개여도 열린다
+  function call(query, left) {
+    var ctrl = new AbortController(), timer = setTimeout(function () { ctrl.abort(); }, 60000);
+    return fetch(API + query, { credentials: 'omit', cache: 'no-store', signal: ctrl.signal }).then(function (r) {
+      if (!r.ok) throw new Error('서버 응답 오류 (' + r.status + ')');
+      return r.text();
+    }).then(function (t) { clearTimeout(timer); return t; }, function (err) {
+      clearTimeout(timer);
+      if (left > 0) return call(query, left - 1);
+      throw new Error(err.name === 'AbortError' ? '응답이 늦어지고 있습니다. 잠시 후 다시 시도해 주세요.' : '데이터를 불러오지 못했습니다. ' + err.message);
+    });
+  }
+  function getData(month) {
+    return call('?view=data&month=' + encodeURIComponent(month || ''), 1).then(function (t) {
+      var json = JSON.parse(t);
+      if (json.error) throw new Error(json.error);
+      return json;
+    });
+  }
+
+  var first = null;
+  window.dashFetchData = function (month) {
+    if (!month && first) { var p = first; first = null; return p; }
+    return getData(month);
+  };
+
+  // 같은 탭에서 다른 브랜드 링크를 열면 # 뒤만 바뀌므로 직접 다시 불러온다
+  function onOtherLink() { location.reload(); }
+  window.addEventListener('hashchange', onOtherLink);
+
+  openLink().then(function () {
+    first = getData('');           // 화면과 데이터를 동시에 받아 기다리는 시간을 줄인다
+    first.catch(function () {});   // 오류는 대시보드 화면이 보여 준다
+    return call('?view=page', 1);
+  }).then(function (html) {
+    if (html.indexOf('id="report-panel"') < 0) throw new Error('화면을 불러오지 못했습니다.');
+    document.open();
+    document.write(html.replace('<head>', '<head><meta name="robots" content="noindex, nofollow">'));
+    document.close();
+    window.addEventListener('hashchange', onOtherLink);   // document.open 이 지운 것을 다시 건다
+  }).catch(function (err) {
+    var box = document.getElementById('box'), p = document.createElement('p'), b = document.createElement('button');
+    p.textContent = err.message; b.textContent = '다시 시도'; b.onclick = function () { location.reload(); };
+    box.replaceChildren(p, b);
+  });
+})();
+</script>
+</body>
+</html>
